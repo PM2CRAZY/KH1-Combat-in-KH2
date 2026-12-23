@@ -112,6 +112,21 @@ the swings). Checked (files, the owner's `xa_ex_0010.mset`):
 Sizes with these (the owner's files, KH1 model): `W_EX010.mset` 266,304 and `P_EX100.mset`
 2,582,224, both under KH2's (270,224 / 2,611,760). Nothing picks these motions until t93.
 
+## t97: the Keyblade's set fits again (KH1's model was gone)
+
+The owner (2026-12-23): "KH2 sora is showing up even with the option set to KH1 sora". His t96
+log: `assets: could not build: the Keyblade's motion set came out longer than KH2's (279440 >
+270224)`: t92's modifier motions made `W_EX010.mset` too long with every system on KH1, and that
+error stopped the whole build, KH1's model with it. Checked (files): reproduced offline with the
+owner's files (279,440 → 262,464 after the change).
+- `kh1_assets::DEAD_AT_KH1_ABILITIES`: at `abilities = kh1` the Keyblade rows of the KH2 moves
+  nothing plays then (Upper Slash 161, Slapshot 162, Vicinity Break 170, Horizontal Slash 193,
+  Aerial Finish 194, Aerial Dive 196, Magnet Burst 197: their `ptya` rows test KH2 ability
+  numbers no item sets at kh1) share the first ground swing's Keyblade motion (`keyblade_shares`,
+  marked duplicate as KH2's own shared entries): 17,012 bytes back.
+- A Keyblade set that still won't fit is now a note: KH2's own Keyblade motions stay and the rest
+  of the build (KH1's model, Sora's motions, the spells) goes on.
+
 ## t93: KH1's modifier rows in KH2's own combo picker
 
 `modifiers` + `win/modifiers.rs` (abilities = kh1). KH2's picker (Checked (decomp)): the pick

@@ -351,6 +351,24 @@ pub fn fills() -> Vec<(usize, usize)> {
     KNOCKDOWN.iter().chain(std::iter::once(&LANDING_BATTLE)).chain(&SHARED_KEYBLADE).filter(|k| kh1_motion_at(k.0).is_some()).map(|k| (k.0, k.1)).collect()
 }
 
+/// KH2's ability motions nothing plays at `abilities = kh1` (`docs/abilities.md`): the KH2
+/// moves whose abilities KH1's stand in for or hide, with no KH1 motion in their slot: Upper Slash
+/// 161, Slapshot 162, Vicinity Break 170, Horizontal Slash 193, Aerial Finish 194, Aerial Dive
+/// 196, Magnet Burst 197 (their `ptya` rows test KH2 ability numbers no item sets then, t90 / t91).
+/// In `W_EX010.mset` they share the first ground swing's Keyblade motion, so KH1's modifier
+/// motions fit in KH2's size (the owner's t96 log: 279,440 > 270,224 with every system on KH1;
+/// their own 17,012 bytes go). Checked (files): the rows and their sizes.
+pub const DEAD_AT_KH1_ABILITIES: [usize; 7] = [161, 162, 170, 193, 194, 196, 197];
+
+/// The Keyblade's shared rows: `fills`, and at `abilities = kh1` [`DEAD_AT_KH1_ABILITIES`].
+pub fn keyblade_shares() -> Vec<(usize, usize)> {
+    let mut v = fills();
+    if ABILITIES_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        v.extend(DEAD_AT_KH1_ABILITIES.iter().map(|&m| (m * 4, 151 * 4)));
+    }
+    v
+}
+
 /// Rows with a Keyblade motion of their own that, in `W_EX010.mset`, share another row's because
 /// both hold the same KH1 motion (row, its twin, KH1 motion): the knocked landings (70 / 78) are
 /// KH1's landing as row 22 is. Sora's own rows keep their own data (theirs end in other blends);
@@ -742,7 +760,15 @@ pub fn build_into(root: impl AsRef<Path>, mod_dir: impl AsRef<Path>, version: &s
         let motions = kh1_data::mset::parse(&kh1.read(Source::Original, KH1_SORA_MSET)?)?;
         // With KH1's model, the Keyblade's motions too: KH1's own hold, in KH1's palm.
         let hold = if kh1_model { Some((kh1_data::mdls::parse_skeleton(&kh1.read(Source::Original, KH1_SORA_MDLS)?)?, kh2_formats::anim::parse_skeleton(&kh2.read(KH2_KEYBLADE_MDLX)?)?)) } else { None };
-        files.push((blade.clone(), swing_triggers::build_keyblade(&kh2.read(KH2_KEYBLADE_MSET)?, &motions, hold.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())))?));
+        // A Keyblade set that won't fit stays KH2's own (a note), and the rest of the build goes
+        // on: the owner's t96 log, where it stopped the whole build and with it KH1's model.
+        match swing_triggers::build_keyblade(&kh2.read(KH2_KEYBLADE_MSET)?, &motions, hold.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice()))) {
+            Ok(b) => files.push((blade.clone(), b)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&blade);
+                notes.push(format!("{KH2_KEYBLADE_MSET}: {e}; KH2's own Keyblade motions stay"));
+            }
+        }
     }
     let built = if kh1_model {
         let (model, mset, textures, built) = build_kh1_model(root, kh1_swings)?;

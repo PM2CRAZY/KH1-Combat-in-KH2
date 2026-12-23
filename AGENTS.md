@@ -1,3 +1,9 @@
+### 2026-12-23: Stage 97 (testing branch: The Keyblade's motion set fits again; KH1's model builds)
+- **Ask** (owner, 2026-12-23): "KH2 sora is showing up even with the option set to KH1 sora".
+- **Cause** (his t96 log): `assets: could not build: the Keyblade's motion set came out longer than KH2's (279440 > 270224)`: t92's modifier motions in W_EX010.mset with every system on KH1; the error stopped the whole build, KH1's model with it.
+- **Change**: `kh1_assets::DEAD_AT_KH1_ABILITIES` / `keyblade_shares`: at abilities = kh1 the Keyblade rows of the KH2 moves nothing plays then (161, 162, 170, 193, 194, 196, 197) share the first ground swing's Keyblade motion (duplicate-marked, as KH2's own shared entries): 262,464 bytes. A Keyblade set that still won't fit is a log note (KH2's own Keyblade motions stay) instead of stopping the build.
+- **Checked (files)**: reproduced with the owner's files (279,440) and fixed (262,464). **Assumption**: nothing plays those KH2 rows at abilities = kh1 (their ptya rows test numbers no item sets).
+
 ### 2026-11-14: Stage 96 (testing branch: The root's Magic row reads our Magic list (no more ?))
 - **Ask** (owner, 2026-11-14): "on saves that are finished the magic submenu is a ?"; "I can't open the magic submenu because it's a ?".
 - **Cause** (Checked (decomp)): the root menu shows KH2's Magic (cmd 2) only while the Magic list's first entry is non-zero, else cmd 0x68, "?" (`cmp word [rdi+0xB68], 0` at 0x1403F2E34 in 0x1403F29E0). t79 moved the list into our memory; this test and its twins (0x1403F27C0, 0x1403F3774), KH2's second list builder 0x1403F2910 (writes and count) and 0x1403F3460's hand-over still read KH2's old +0xB68.

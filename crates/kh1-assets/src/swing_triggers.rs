@@ -238,7 +238,7 @@ pub fn build_keyblade(w_ex010: &[u8], kh1_motions: &[Option<Motion>], hold: Opti
     use kh2_formats::motion::{BAR_TYPE_ANB, BAR_TYPE_MOTION, BAR_TYPE_MOTION_TRIGGERS};
     // The knock-down rows (`crate::KNOCKDOWN`) share their template's Keyblade motion (KH1 holds
     // the blade still in the palm in both, t49), so the set doesn't grow.
-    let out = crate::convert::map_bar_shared(w_ex010, &crate::fills(), |row, kind, data| {
+    let out = crate::convert::map_bar_shared(w_ex010, &crate::keyblade_shares(), |row, kind, data| {
         // (KH1's casts keep KH2's Keyblade motion: `crate::CASTS`.)
         let Some(k) = crate::kh1_motion_at(row).filter(|_| kind == BAR_TYPE_ANB && !data.is_empty() && crate::cast_at(row).is_none()) else { return Ok(data.to_vec()) };
         let Some(m) = kh1_motions.get(k).and_then(|m| m.as_ref()) else { return Ok(data.to_vec()) };
