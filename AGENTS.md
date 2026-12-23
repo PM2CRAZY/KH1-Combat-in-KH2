@@ -1,3 +1,9 @@
+### 2026-12-23: Stage 99 (testing branch: KH1's Cure heals only the member chosen)
+- **Ask** (owner, 2026-12-23): "Cure shouldn't heal the party, only the ally selected."
+- **Cause** (Checked (files + decomp)): KH2's member list (Cure's submenu 4, `0x1403F22E0`) leaves the chosen member as Sora's target (`trap_btlobj_target`, object +0xBF8); KH2's Cure heals every party member near it. t75's KH1 Cure struck Sora only.
+- **Change**: `spells::cure_code` (base Sora; Drive Forms keep KH2's): the heal (ATKP 708) and KH1's heal effect go to Sora's target when it is one of the party (`trap_sysobj_party` 0..2, `trap_sysobj_is_exist`, `trap_obj_cmp`), else to Sora. Test VM: each member, an enemy, none.
+- **Checked (files)**: KH2's Cure script (disassembled) and the cmd rows; **Checked (decomp)**: the menu's target hand-over. **Assumption**: a target record's +0 is its object's handle (as KH2's Cure reads it).
+
 ### 2026-12-23: Stage 98 (testing branch: KH1's flinch, launch, stun and flatten on the ability attacks)
 - **Ask** (owner, 2026-12-23): "Abilities should get KH1 stun and launch reactions, keep damage that sora takes KH2 numbers. Finish the abilities".
 - **Change**: `modifiers::reaction_writes` + `win/modifiers.rs` (abilities = kh1, KH2's bytes back at kh2): the modifiers' base ATKP rows take KH1's kind (btltbl +8): flinch = KH2's 126 (3, 125) on Sliding Dash 968, Vortex 1007, Aerial Sweep 909, Stun Impact 876, Zantetsuken 1582, Counterattack 1581; launch = KH2's 129 (7, 3 / 45) on Hurricane Blast 1131, Blitz 1896, Ripple Drive 911; Gravity Break 854 none (KH1's kind 8). `win/held_hits.rs` (KH2's hit delivery): base Sora's Gravity Break flattens (t86's `squash::flatten`); Stun Impact stuns: stop kind 0x24 (flag 1, `magic_rows::STUN_ID`) for the KH1 twin record's element-10 share x 1800 frames (`modifiers::stun_frames`, `damage::kh1_resist`); any other hit ends a stun (KH1 0x1402B8E10).

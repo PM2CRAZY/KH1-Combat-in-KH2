@@ -532,3 +532,13 @@ release frame (30 on Thunder's cast rows): their record was freed and read freed
   KH2's live list (logged the first time it skips). Nothing changes for a live record.
 - Diagnostic for "on saves that are finished the magic submenu is a ?": `menu_rows::magic_menu_log`
   logs the Magic list's and the Magic submenu's command ids and their messages whenever they change.
+
+## t99: KH1's Cure heals the chosen member only
+
+The owner (2026-12-23): "Cure shouldn't heal the party, only the ally selected."
+
+- **KH2's own member list** (Checked (files + decomp)): Cure's commands (52, 125, 126: execute 2, argument 3) open submenu 4, KH2's pick-a-member list (the Items' commands 20..23 too). Choosing a member (`0x1403F22E0`, submenu kind 4) builds a target record of that member (`0x1403BEE60` from `PLAYER_COMMAND +0xB80[row]`) and hands the command and the target to Sora (`0x1403B22D0` → `0x1403D7F30`: the command record `+0x10`; `0x1403A8B10` → `0x1403B5FA0` sends it to his script, event 0xB). His target (`trap_btlobj_target`, object `+0xBF8`, `0x1404319D0`) is then the member.
+- **KH2's Cure** (Checked (files): `CURE_1.mag`'s script read with `kh2_bdx::disasm`): centred on that target (else Sora), it heals every party member (`trap_sysobj_party` 0..2) within its radius: so the whole party near the chosen one.
+- **KH1** heals the command's member only (`sys 23` / `sys 60` onto the member, else the caster; KH1-in-ReCom §7.5, Checked there).
+- **Change** (`spells::cure_code`, base Sora's Cure; the Drive Forms still run KH2's): the heal (ATKP 708) is struck onto Sora's target when it is one of the party (compared with `trap_obj_cmp` against `trap_sysobj_party` 0..2, each `trap_sysobj_is_exist`), else onto Sora (a shortcut, a lock-on enemy). The heal effect is placed on and follows that member. The heal amount stays KH1's (t89: power + max MP, Sora's numbers). Test VM: Donald, Goofy, Sora chosen; an enemy target or none heals Sora.
+- **Assumption**: a target record's `+0` is the object's handle (KH2's own Cure reads it so, `jal 543`); a Cure from a shortcut carries no member (KH2 heals round Sora then; ours heals Sora).

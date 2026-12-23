@@ -1283,21 +1283,45 @@ fn aero_code(level: usize, a: &mut Asm) {
 
 fn cure_code(a: &mut Asm) {
     use Mode::*;
-    // Trigger 21 (KH1's release, frame 36; `xm_cure01.mag` `0x56`): the heal struck straight onto
-    // Sora (KH1 `sys 23` / `sys 60` onto the command's member, else the caster; KH2's menu picks
-    // none, so Sora), then the heal effect, held at the body centre's height over his feet and
-    // following him while it plays.
+    // Trigger 21 (KH1's release, frame 36; `xm_cure01.mag` `0x56`): the heal struck onto one
+    // member only (KH1 `sys 23` / `sys 60` onto the command's member, else the caster): KH2's
+    // member list (Cure's submenu 4) leaves the chosen member as the caster's target
+    // (`trap_btlobj_target`, as KH2's own Cure reads it); that member if it is one of the party
+    // (`trap_sysobj_party` 0..2), else Sora (a shortcut, a lock-on enemy). Then the heal effect,
+    // held at the body centre's height over that member's feet and following them while it plays.
     a.label("release");
     for (o, v) in [(0, 0.0f32), (4, 0.0), (8, 0.0), (12, 1.0)] {
         a.push_f(v).pop(Wp, W_ZERO + o);
     }
     new_block(a);
+    // B_DIR: the healed one's record (the caster's, its object the member's when chosen).
+    a.push_a(Wp, W_CASTER).memcpy(SpD, 16, B_DIR);
+    a.push_v(Sp, 0).sys("trap_btlobj_target").pop(SpD, B_TARGET);
+    a.push_v(SpD, B_TARGET).sys("trap_target_is_exist").beqz("cu_chosen");
+    // B_SCRATCH: a record of the target's object; B_POS: a record of party member i.
+    a.push_a(Wp, W_CASTER).memcpy(SpD, 16, B_SCRATCH);
+    a.push_v(SpD, B_TARGET).push_dpop(0).pop(SpD, B_SCRATCH + 4);
+    a.push_i(0).pop(SpD, B_EFFECT);
+    a.label("cu_member");
+    a.push_i(3).push_v(SpD, B_EFFECT).bin("sub").un("slez").bnez("cu_chosen");
+    a.push_a(Wp, W_CASTER).memcpy(SpD, 16, B_POS);
+    a.push_v(SpD, B_EFFECT).sys("trap_sysobj_party").pop(SpD, B_POS + 4);
+    a.push_v(SpD, B_POS + 4).sys("trap_sysobj_is_exist").beqz("cu_next");
+    a.push_a(SpD, B_POS).push_a(SpD, B_SCRATCH).sys("trap_obj_cmp").bnez("cu_next");
+    a.push_a(SpD, B_SCRATCH).memcpy(SpD, 16, B_DIR);
+    a.b("cu_chosen");
+    a.label("cu_next");
+    a.push_v(SpD, B_EFFECT).push_i(1).bin("add").pop(SpD, B_EFFECT);
+    a.b("cu_member");
+    a.label("cu_chosen");
     a.push_a(Wp, W_CASTER).push_i(cure::ATKP).push_i(-1).push_v(Wp, W_SUB).sys("trap_attack_new").pop(SpD, B_ATK);
-    a.push_v(SpD, B_ATK).push_a(Wp, W_CASTER).push_i(0).push_i(0).sys("trap_attack_strike");
+    a.push_v(SpD, B_ATK).push_a(SpD, B_DIR).push_i(0).push_i(0).sys("trap_attack_strike");
     a.push_v(SpD, B_ATK).sys("trap_attack_free");
+    // The heal thread follows the block's record: the healed one's.
+    a.push_a(SpD, B_DIR).memcpy(SpD, 16, B_CASTER);
     a.push_v(Wp, W_RES).push_i(SHOT).push_i(1).push_i(0).sys("trap_pax_start").pop(SpD, B_FX);
-    a.push_a(Wp, W_CASTER).push_i(cure::BONE).push_a(Wp, W_ZERO).sys("trap_obj_apply_bone_matrix").push_dpop(4);
-    a.push_a(Wp, W_CASTER).sys("trap_obj_pos").push_dpop(4).bin("sub.s").pop(SpD, B_SCRATCH);
+    a.push_a(SpD, B_DIR).push_i(cure::BONE).push_a(Wp, W_ZERO).sys("trap_obj_apply_bone_matrix").push_dpop(4);
+    a.push_a(SpD, B_DIR).sys("trap_obj_pos").push_dpop(4).bin("sub.s").pop(SpD, B_SCRATCH);
     a.push_v(Sp, 0).push_i(B_THREAD as i32).bin("add").push_pc("heal").push_v(Sp, 0).sys("trap_magic_start_thread").store();
     a.ret();
 
@@ -1429,6 +1453,11 @@ mod tests {
         pub(super) bound: Vec<(usize, i32)>,
         /// KH2's stop put on an object by the script: (frame, object, kind, frames).
         pub(super) obj_stops: Vec<(usize, i32, i32, f32)>,
+        /// The party's objects (`trap_sysobj_party` 0..2; Sora's record holds object 0).
+        pub(super) party: Vec<i32>,
+        /// The caster's target (`trap_btlobj_target`) as an object (KH2's target record, its
+        /// object at +0), when set; else the battle target's record 7.
+        pub(super) chosen: Option<i32>,
     }
 
     impl World {
@@ -1462,6 +1491,8 @@ mod tests {
                 made: vec![],
                 bound: vec![],
                 obj_stops: vec![],
+                party: vec![],
+                chosen: None,
             }
         }
 
@@ -1491,7 +1522,18 @@ mod tests {
             match name {
                 "trap_memory_alloc" => args[0] = Cell::addr(vm.mem.alloc(args[0].i() as u32)),
                 "trap_memory_free" => self.freed += 1,
+                "trap_btlobj_target" if self.chosen.is_some() => {
+                    let a = vm.mem.alloc(20);
+                    vm.mem.set_u32(a, self.chosen.unwrap() as u32).unwrap();
+                    args[0] = Cell::addr(a)
+                }
                 "trap_btlobj_target" | "trap_target_dup" => args[0] = Cell::int(7),
+                "trap_sysobj_party" => args[0] = Cell::int(self.party.get(args[0].i() as usize).copied().unwrap_or(-1)),
+                "trap_sysobj_is_exist" => args[0] = Cell::int((args[0].i() >= 0 && self.party.contains(&args[0].i())) as i32),
+                "trap_obj_cmp" => {
+                    let (a, b) = (vm.mem.u32(args[0].v + 4).unwrap() as i32, vm.mem.u32(args[1].v + 4).unwrap() as i32);
+                    args[0] = Cell::int(a - b)
+                }
                 "trap_target_free" | "trap_attack_set_pax" | "trap_effect_set_dir" => {}
                 "trap_attack_set_radius" => {
                     self.radius.insert(args[0].i(), args[1].f());
@@ -1574,7 +1616,7 @@ mod tests {
                         self.target_alive
                     } else {
                         let o = vm.mem.u32(args[0].v).unwrap() as i32;
-                        self.enemies.iter().any(|e| e.0 == o && e.2)
+                        self.enemies.iter().any(|e| e.0 == o && e.2) || self.party.contains(&o)
                     };
                     args[0] = Cell::int(alive as i32)
                 }
@@ -1964,6 +2006,21 @@ mod tests {
         assert_eq!(w.strikes.len(), 1);
         assert_eq!(w.strikes[0].0, 28);
         assert!(w.started.iter().any(|s| s.0 == SHOT && s.1 == [0.0, -90.0, 0.0]), "{:?}", w.started);
+    }
+
+    /// KH1's Cure heals the command's member only: the member KH2's list left as Sora's target if
+    /// it is one of the party, else Sora (a lock-on enemy).
+    #[test]
+    fn kh1_cure_heals_the_chosen_member_only() {
+        for (chosen, healed) in [(Some(21), 21), (Some(22), 22), (Some(0), 0), (Some(30), 0), (None, 0)] {
+            let mut w = World::new(None, None);
+            w.motion_end = 68;
+            w.party = vec![0, 21, 22];
+            w.enemies = vec![(30, [0.0, 0.0, 200.0], true)];
+            w.chosen = chosen;
+            let w = cast_with(&script(Kind::Cure, 0), 0, w);
+            assert_eq!(w.strikes, vec![(28, healed)], "chosen {chosen:?}");
+        }
     }
 
     #[test]
