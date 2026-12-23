@@ -253,3 +253,28 @@ follow-ups); (5) Ragnarok (the rising hits, the charge, the homing shots from th
 2. Strike Raid, Ars Arcanum, Ragnarok (each its own version).
 3. The combo modifiers as `ptya` rows testing our numbers (KH1's rows and tests, Phase 2's way).
 4. Counterattack.
+
+## t98: KH1's reactions on the modifiers (abilities = kh1)
+
+The owner (2026-12-23): "Abilities should get KH1 stun and launch reactions, keep damage that sora takes KH2 numbers."
+
+**KH1's reaction per move** (Checked (files): the owner's `btltbl.bin`, the kind at `+8`, the element at `+4`; Checked (decomp): KH1's hit pass `0x1402B8E10`):
+
+| Move | KH2 attack | KH1 | KH2 now |
+|---|---|---|---|
+| Sliding Dash | 968 | kind 3 flinch | 126's flinch (3, knockback 125) |
+| Vortex | 1007 | 3 | flinch |
+| Aerial Sweep | 909 | 3 | flinch (KH2 had a launch, 4) |
+| Hurricane Blast | 1131 | kind 5 launch | 129's launch (7, knockback 3 / 45) |
+| Blitz | 1896 | 5 | launch (KH2 had a flinch) |
+| Ripple Drive | 911 | 5 | launch |
+| Stun Impact | 876 | 3 + element 10 (stun) | flinch + KH1's stun |
+| Gravity Break | 854 | kind 8 (Gravity's flatten, `0x1402B7DE0`) | no reaction (0) + KH1's flatten |
+| Zantetsuken | 1582 | 3 | flinch (KH2 had a launch) |
+| Counterattack | 1581 | 3 | flinch |
+
+- The rows of subs 0..9 only (the Drive Forms' are 10 and up); KH2's bytes back at abilities = kh2 (`win/modifiers.rs`, `modifiers::reaction_writes`, tested with the player's `00battle.bin`).
+- KH1's flinch and launch stand on KH2's own rows for them, as KH1's swings and finishers already do (t37): KH2's 126 and 129. **Assumption**: KH1's launch height and distance are per enemy in KH1 (`launch_min/max` × weight); KH2's are per attack, so the arc is KH2's finisher arc, not KH1's (not 1:1 yet).
+- **Stun** (Checked (decomp)): element 10 → `0x1402B8730`: the enemy's dizzy status for its element-10 share × 1800 (`0x1402BEEE0`); any later hit clears it (`0x1402B8E10`: the stun flag is cleared before each hit, only another element-10 hit sets it again). KH2 has no stun reaction (its 19 reaction ids fold into push / flinch / launch / 0xE, `0x1403CE980`; enemies react in their own classes). So a stop kind of ours, 0x24 with flag 1 (KH2's object update skips the think and motion, as for KH1's Stop), put on by KH2's own `0x1403B6730` from the hit delivery, for the KH1 twin record's element-10 share (`kh1_records`, 100 % when there's none). Any other hit ends it. **Assumption**: KH1's timer counts 60 Hz frames; KH2's "can't be stopped" stands for KH1's "has no dizzy motion" (`0x14029F010(…, 0x42)`). **Not 1:1**: KH1 plays a dizzy loop (request 0x42); here the enemy holds still in its pose.
+- **Gravity Break**: KH1's flatten through t86's own code (`squash::flatten`), as KH1's Gravity hit.
+- Damage Sora takes stays KH2's (owner).

@@ -250,6 +250,85 @@ pub fn kh1_set(set: &[u8]) -> Option<Vec<u8>> {
     Some(v)
 }
 
+/// KH1's reaction on each modifier's KH2 attack (`kh1dmg::MODIFIER_ATKP`'s ids), from KH1's rows
+/// (Checked (files): the owner's `btltbl.bin`, the reaction kind at `+8`; Checked (decomp): KH1's
+/// hit pass `0x1402B8E10` plays kind 3 as a flinch, 5 as a launch (`0x1402B8530`), 8 as Gravity's
+/// flatten (`0x1402B7DE0`), and element 10 at `+4` stuns (`0x1402BEEE0` → `0x1402B8730`)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kh1Reaction {
+    /// Kind 3: KH2's flinch, as KH1's plain swings have on Sora's first swing (ATKP 126).
+    Flinch,
+    /// Kind 5: KH2's launch, as KH1's finishers have on Sora's finisher (ATKP 129).
+    Launch,
+    /// Kind 8 (Gravity Break): no reaction motion; the hit flattens (KH1's Gravity flatten).
+    Flatten,
+}
+
+/// (KH2 ATKP id, KH1's reaction): Sliding Dash, Vortex, Aerial Sweep, Hurricane Blast, Blitz,
+/// Ripple Drive, Stun Impact (kind 3, + element 10's stun), Gravity Break, Zantetsuken,
+/// Counterattack.
+pub const REACTIONS: [(u16, Kh1Reaction); 10] = [
+    (968, Kh1Reaction::Flinch),
+    (1007, Kh1Reaction::Flinch),
+    (909, Kh1Reaction::Flinch),
+    (1131, Kh1Reaction::Launch),
+    (1896, Kh1Reaction::Launch),
+    (911, Kh1Reaction::Launch),
+    (876, Kh1Reaction::Flinch),
+    (854, Kh1Reaction::Flatten),
+    (1582, Kh1Reaction::Flinch),
+    (1581, Kh1Reaction::Flinch),
+];
+/// Stun Impact's and Gravity Break's KH2 attacks.
+pub const STUN_ATKP: u16 = 876;
+pub const FLATTEN_ATKP: u16 = 854;
+/// The KH2 rows whose reaction and knockback stand for KH1's flinch and launch.
+pub const FLINCH_ROW: u16 = 126;
+pub const LAUNCH_ROW: u16 = 129;
+const ATKP_ROW: usize = 0x30;
+
+/// The writes into KH2's loaded `atkp` table (`+4` count, rows of 0x30 from `+8`: `+1` sub, `+2`
+/// id, `+0x0A` reaction, `+0x0C` / `+0x0E` knockback) that give the modifiers' rows of base Sora
+/// (sub < 10; the Drive Forms' are 10 and up) KH1's reactions: (offset, bytes from `+0x0A`).
+pub fn reaction_writes(t: &[u8]) -> Vec<(usize, Vec<u8>)> {
+    let Some(n) = t.get(4..8).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize) else { return Vec::new() };
+    let row = |i: usize| t.get(8 + i * ATKP_ROW..8 + (i + 1) * ATKP_ROW);
+    let id = |r: &[u8]| u16::from_le_bytes([r[2], r[3]]);
+    let template = |want: u16| (0..n).filter_map(row).find(|r| id(r) == want && r[1] == 0).map(|r| r[0x0A..0x10].to_vec());
+    let (Some(flinch), Some(launch)) = (template(FLINCH_ROW), template(LAUNCH_ROW)) else { return Vec::new() };
+    let mut out = Vec::new();
+    for i in 0..n {
+        let Some(r) = row(i) else { break };
+        let Some(&(_, k)) = REACTIONS.iter().find(|x| x.0 == id(r)) else { continue };
+        if r[1] >= 10 {
+            continue;
+        }
+        let mut new = r[0x0A..0x10].to_vec();
+        match k {
+            Kh1Reaction::Flinch => {
+                new[0] = flinch[0];
+                new[2..6].copy_from_slice(&flinch[2..6]);
+            }
+            Kh1Reaction::Launch => {
+                new[0] = launch[0];
+                new[2..6].copy_from_slice(&launch[2..6]);
+            }
+            Kh1Reaction::Flatten => new[0] = 0,
+        }
+        if new != r[0x0A..0x10] {
+            out.push((8 + i * ATKP_ROW + 0x0A, new));
+        }
+    }
+    out
+}
+
+/// KH1's stun time (`0x1402BEEE0`, element 10: the target's element-10 share × 1800) in KH2's
+/// 60 Hz frames; `resist` in percent (KH1's record, `kh1_records::Record::resist[10]`).
+/// Assumption: KH1's timer `+0x3E4` counts 60 Hz frames, as its Stop's (60 a second).
+pub fn stun_frames(resist: i32) -> f32 {
+    resist.max(0) as f32 / 100.0 * 1800.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +367,48 @@ mod tests {
         // A target in the lunge band: no scan, so no side enemy for Blitz.
         p.target = Some(Target { gap: 250.0, h: 50.0 });
         assert!(valid(Row::Blitz, &p, None));
+    }
+
+
+    #[test]
+    fn stun_time() {
+        assert_eq!(stun_frames(100), 1800.0);
+        assert_eq!(stun_frames(10), 180.0);
+        assert_eq!(stun_frames(-5), 0.0);
+    }
+
+    /// With the player's `00battle.bin`: the modifiers' base rows take 126's flinch or 129's
+    /// launch, Gravity Break none; the Drive Forms' rows and every other row untouched.
+    #[test]
+    fn players_reactions() {
+        let Ok(p) = std::env::var("KH2_BATTLE") else { return };
+        let b = std::fs::read(p).unwrap();
+        let bar = kh2_formats::bar::Bar::parse(&b).unwrap();
+        let t = bar.entries.iter().find(|e| e.name == "atkp").unwrap().data.to_vec();
+        let w = reaction_writes(&t);
+        assert!(!w.is_empty());
+        let mut t2 = t.clone();
+        for (o, b) in &w {
+            t2[*o..*o + b.len()].copy_from_slice(b);
+        }
+        let n = u32::from_le_bytes(t[4..8].try_into().unwrap()) as usize;
+        for i in 0..n {
+            let (a, b) = (&t[8 + i * 0x30..][..0x30], &t2[8 + i * 0x30..][..0x30]);
+            let id = u16::from_le_bytes([a[2], a[3]]);
+            match REACTIONS.iter().find(|x| x.0 == id) {
+                Some(&(_, k)) if a[1] < 10 => {
+                    assert_eq!(a[..0x0A], b[..0x0A]);
+                    assert_eq!(a[0x10..], b[0x10..]);
+                    match k {
+                        Kh1Reaction::Flinch => assert_eq!(b[0x0A], 3),
+                        Kh1Reaction::Launch => assert_eq!(b[0x0A], 7),
+                        Kh1Reaction::Flatten => assert_eq!(b[0x0A], 0),
+                    }
+                    eprintln!("ATKP {id}/{}: reaction {} -> {}, knockback {:?} -> {:?}", a[1], a[0x0A], b[0x0A], &a[0x0C..0x10], &b[0x0C..0x10]);
+                }
+                _ => assert_eq!(a, b, "row {i} (ATKP {id}) changed"),
+            }
+        }
     }
 
     #[test]

@@ -119,6 +119,9 @@ pub const AERO_ID: u16 = 0x21;
 /// and flattened by the hit (KH1's reaction kind 8: its 68 / 75 frames it does nothing), flag 1.
 pub const SQUASH_ID: u16 = kh1_assets::spells::gravity::SQUASH_KIND as u16;
 pub const FLATTEN_ID: u16 = 0x23;
+/// KH1's stun (Stun Impact, element 10: `0x1402B8730`, its dizzy time it does nothing; any later
+/// hit ends it, `0x1402B8E10`): flag 1, as Stop's (the object's think and motion stop).
+pub const STUN_ID: u16 = 0x24;
 /// Aero's barrier strike (Cure's 708 rows: type `AERO_TYPE` of ours, nothing else) and its wind
 /// (Thunder's burst rows 250: KH2's damage, no element; KH1's power not ported yet, as the other
 /// spells').
@@ -214,7 +217,7 @@ pub fn extend_stop(t: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = t[..8 + n * 4].to_vec();
-    let ours = [(STOP_ID, STOP_FLAGS), (AERO_ID, 0), (SQUASH_ID, 0), (FLATTEN_ID, 1)];
+    let ours = [(STOP_ID, STOP_FLAGS), (AERO_ID, 0), (SQUASH_ID, 0), (FLATTEN_ID, 1), (STUN_ID, 1)];
     for (id, flags) in ours {
         out.extend_from_slice(&id.to_le_bytes());
         out.extend_from_slice(&flags.to_le_bytes());
@@ -360,7 +363,7 @@ mod tests {
         assert_eq!(w.len(), 9);
         assert_eq!(w.iter().filter(|x| x.1 == 84).count(), 3);
         let sp = extend_stop(&bget("stop")).unwrap();
-        assert_eq!(count(&sp), Some(19));
+        assert_eq!(count(&sp), Some(20));
         let ids: Vec<u16> = (0..count(&a).unwrap()).map(|i| u16::from_le_bytes([a[8 + i * 0x30 + 2], a[8 + i * 0x30 + 3]])).collect();
         assert!(ids.contains(&AERO_ATKP) && ids.contains(&WIND_ATKP) && ids.windows(2).all(|w| w[0] <= w[1]));
         let m2 = extend_magc(&extend_magc(&bget("magc"), GRAVITY, "GRAVITY", 0).unwrap(), STOP, "STOP", 1).unwrap();

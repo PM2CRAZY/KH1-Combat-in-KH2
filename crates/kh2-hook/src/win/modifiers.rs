@@ -31,6 +31,9 @@ static O_PART: AtomicUsize = AtomicUsize::new(0);
 static O_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static O_ROW: AtomicUsize = AtomicUsize::new(0);
 static SAVED_SET: Saved = Saved::new();
+/// KH1's reactions on the modifiers' ATKP rows (`modifiers::reaction_writes`).
+static SAVED_ATKP: Saved = Saved::new();
+const ATKP: usize = 0x2AE_57B0;
 static SEED: AtomicU32 = AtomicU32::new(0x2545_F491);
 static PICK: Mutex<Pick> = Mutex::new(Pick { target: None, reach: 190.0, r: 1.0, stun: false, gravity: false, zantetsuken: false, sliding_dash: false, side: false });
 
@@ -57,6 +60,7 @@ unsafe fn f(at: usize) -> f32 {
 /// KH2 loaded its tables again: its bytes, nothing of ours saved.
 pub fn forget() {
     SAVED_SET.forget();
+    SAVED_ATKP.forget();
 }
 
 /// Ours off (KH2's set back), e.g. around the combos patch.
@@ -65,6 +69,25 @@ pub unsafe fn unapply() {
     if n > 0 {
         log!("modifiers: KH2's combo rows back");
     }
+    if SAVED_ATKP.restore() > 0 {
+        log!("modifiers: KH2's reactions on the ability attacks back");
+    }
+}
+
+/// KH1's reactions (flinch, launch, Gravity Break's no-reaction flatten) on the modifiers' KH2
+/// attacks, from KH2's own flinch (126) and launch (129) rows.
+unsafe fn patch_reactions(base: usize) {
+    let t = *((base + ATKP) as *const usize);
+    if t == 0 {
+        return;
+    }
+    let n = (*((t + 4) as *const i32)).clamp(0, 0x10000) as usize;
+    let table = std::slice::from_raw_parts(t as *const u8, 8 + n * 0x30);
+    let w = modifiers::reaction_writes(table);
+    for (o, b) in &w {
+        SAVED_ATKP.write(t + o, b);
+    }
+    log!("modifiers: KH1's reactions on {} ability attack rows (flinch = ATKP 126's, launch = 129's, Gravity Break none + KH1's flatten)", w.len());
 }
 
 /// KH1's rows in Sora's set (kh1) or KH2's (kh2).
@@ -82,6 +105,7 @@ pub unsafe fn apply(kh1: bool) {
     if off <= 0 {
         return;
     }
+    patch_reactions(base);
     let set = t + off as usize;
     let n = (*(set as *const i32)).clamp(0, 256) as usize;
     let own = std::slice::from_raw_parts(set as *const u8, 4 + n * modifiers::PTYA_ROW);

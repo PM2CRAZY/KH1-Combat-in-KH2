@@ -71,24 +71,55 @@ const REACTION_GROUP: usize = 0x3C_E980;
 
 /// The hit through the object's own slot, then KH1's Gravity on it: its hit flattens (reaction
 /// kind 8); any other hit with a reaction knocks a flattened enemy out of it (KH1 `0x1402B8B90`).
+/// At abilities = kh1 base Sora's Gravity Break flattens as KH1's (its kind 8), and Stun Impact
+/// stuns for KH1's time (element 10); any other hit on a stunned enemy ends the stun (KH1
+/// `0x1402B8E10`).
 unsafe fn apply(cls: usize, obj: usize, rec: usize) -> usize {
-    let gravity = {
-        let row = from_handle(*((rec + 0x20) as *const u32));
-        row != 0 && *((row + 4) as *const u8) == crate::magic_rows::GRAVITY_TYPE
+    let row = from_handle(*((rec + 0x20) as *const u32));
+    let gravity = row != 0 && *((row + 4) as *const u8) == crate::magic_rows::GRAVITY_TYPE;
+    let ability = if row != 0 && *((row + 1) as *const u8) < 10 && crate::settings::kh1(crate::settings::ABILITIES) {
+        let id = *((row + 2) as *const u16);
+        let atk = from_handle(*((rec + 0x1C) as *const u32));
+        let owner = if atk != 0 { from_handle(*((atk + 0x10) as *const u32)) } else { 0 };
+        let sora = owner != 0 && owner == *((BASE.load(Ordering::Relaxed) + SORA) as *const usize) && super::sora::is_base_sora(owner);
+        if sora && (id == crate::modifiers::STUN_ATKP || id == crate::modifiers::FLATTEN_ATKP) {
+            Some(id)
+        } else {
+            None
+        }
+    } else {
+        None
     };
     let group: extern "system" fn(u8) -> u32 = std::mem::transmute(BASE.load(Ordering::Relaxed) + REACTION_GROUP);
     let reacts = *((rec + 0x18) as *const u32) & 1 == 0 && group(*((rec + 0x26) as *const u8)) != 0;
+    let landed = *((rec + 0x18) as *const u32) & 1 == 0;
+    let was_stunned = landed && super::squash::stunned(obj);
     let r = slot(cls)(cls, obj, rec);
     let status = *((obj + 0x5C0) as *const usize);
     if status != 0 && *(status as *const i32) > 0 {
-        if gravity && *((rec + 0x28) as *const i32) > 0 {
+        let flattens = gravity || ability == Some(crate::modifiers::FLATTEN_ATKP);
+        if flattens && *((rec + 0x28) as *const i32) > 0 {
             super::squash::flatten(obj);
         } else if reacts && super::squash::flattened(obj) {
             super::squash::knock_out(obj);
         }
+        if was_stunned {
+            super::squash::end_stun(obj);
+        }
+        if ability == Some(crate::modifiers::STUN_ATKP) && *((rec + 0x28) as *const i32) > 0 {
+            let resist = super::damage::kh1_resist(status, 10);
+            let frames = crate::modifiers::stun_frames(resist);
+            super::squash::stun(obj, frames);
+            if STUN_LOGS.fetch_add(1, Ordering::Relaxed) < 5 {
+                log!("abilities kh1: Stun Impact stuns {obj:#x} for {frames} frames (KH1's element-10 share {resist} %)");
+            }
+        }
     }
     r
 }
+
+static STUN_LOGS: AtomicU32 = AtomicU32::new(0);
+const SORA: usize = 0x2AE_9A28;
 
 /// Each delivery site's call: `(class object, struck object, record)`.
 unsafe extern "system" fn deliver(cls: usize, obj: usize, rec: usize) -> usize {

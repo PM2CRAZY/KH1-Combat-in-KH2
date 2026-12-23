@@ -81,12 +81,35 @@ unsafe fn enemy(status: usize) -> Option<(u16, i32)> {
     Some((id, level))
 }
 
+/// The KH1 record standing for the enemy a status belongs to (its twin, else the stand-in by
+/// level), cached.
+unsafe fn record(status: usize) -> Option<Record> {
+    let (records, _) = KH1.get()?;
+    let (enemy, level) = enemy(status)?;
+    let mut c = CACHE.lock().ok()?;
+    match c.iter().find(|e| e.0 == (enemy, level)) {
+        Some(e) => Some(e.1.clone()),
+        None => {
+            let r = kh1_assets::kh1_records::pick(records, enemy, level)?;
+            log!("damage kh1: KH2 enemy {enemy} level {level} takes KH1's {} {:#x} (level {}, Defence {}, floor {} / cap {})", r.model, r.offset, r.level, r.defence, r.floor, r.cap);
+            c.push(((enemy, level), r.clone()));
+            Some(r)
+        }
+    }
+}
+
+/// KH1's resistance (%) of an element for the enemy a status belongs to (its KH1 record), or
+/// KH1's ordinary 100 when it has none (KH1's files not read, not an enemy).
+pub unsafe fn kh1_resist(status: usize, element: usize) -> i32 {
+    record(status).and_then(|r| r.resist.get(element).copied()).unwrap_or(100)
+}
+
 /// KH1's number for this hit, or None (KH2's own damage).
 pub unsafe fn kh1(status: *const i32, attack: usize, atkp: *const u8, kh2: impl Fn() -> i32) -> Option<i32> {
     if !crate::settings::kh1(crate::settings::DAMAGE) || atkp.is_null() || attack == 0 {
         return None;
     }
-    let (records, curve) = KH1.get()?;
+    let (_, curve) = KH1.get()?;
     let base = BASE.load(Ordering::Relaxed);
     let owner = from_handle(*((attack + 0x10) as *const u32));
     if owner == 0 || owner != *((base + SORA) as *const usize) || !super::sora::is_base_sora(owner) {
@@ -108,23 +131,11 @@ pub unsafe fn kh1(status: *const i32, attack: usize, atkp: *const u8, kh2: impl 
     if *(status as *const u8).add(0x1AE) == 0 {
         return Some(0);
     }
-    let (enemy, level) = enemy(status as usize)?;
-    let rec = {
-        let mut c = CACHE.lock().ok()?;
-        match c.iter().find(|e| e.0 == (enemy, level)) {
-            Some(e) => e.1.clone(),
-            None => {
-                let r = kh1_assets::kh1_records::pick(records, enemy, level)?;
-                log!("damage kh1: KH2 enemy {enemy} level {level} takes KH1's {} {:#x} (level {}, Defence {}, floor {} / cap {})", r.model, r.offset, r.level, r.defence, r.floor, r.cap);
-                c.push(((enemy, level), r.clone()));
-                r
-            }
-        }
-    };
+    let rec = record(status as usize)?;
     let t = crate::kh1dmg::Target { hp: *status, defence: rec.defence, floor: rec.floor, cap: rec.cap, resist: rec.resist };
     let d = crate::kh1dmg::damage(&atk, strength, bars, &t, curve, roll());
     if LOGS.fetch_add(1, Ordering::Relaxed) < 30 {
-        log!("damage kh1: ATKP {id}/{sub} on enemy {enemy} (HP {}): Strength {strength}, max MP {bars} -> {d} (KH2's: {})", *status, kh2());
+        log!("damage kh1: ATKP {id}/{sub} on {} (HP {}): Strength {strength}, max MP {bars} -> {d} (KH2's: {})", rec.model, *status, kh2());
     }
     Some(d)
 }

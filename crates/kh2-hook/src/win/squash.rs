@@ -124,6 +124,31 @@ pub unsafe fn knock_out(obj: usize) {
     }
 }
 
+/// KH1's Stun Impact stun on `obj` (element 10, `0x1402B8730`): our stun kind for KH1's time,
+/// through KH2's own stop (which leaves alone what KH2 never stops: Assumption, as Stop's).
+pub unsafe fn stun(obj: usize, frames: f32) {
+    if frames <= 0.0 {
+        return;
+    }
+    let stop: extern "system" fn(usize, i32, f32) = std::mem::transmute(BASE.load(Ordering::Relaxed) + STOP_OBJECT);
+    stop(obj, crate::magic_rows::STUN_ID as i32, frames);
+}
+
+pub fn stunned(obj: usize) -> bool {
+    unsafe { kind(obj + BLOCK, crate::magic_rows::STUN_ID).is_some() }
+}
+
+/// Another hit on a stunned enemy ends KH1's stun (`0x1402B8E10`: a hit clears the stun flag,
+/// only Stun Impact's own sets it again): the kind ends now (KH2's tick clears it this frame).
+pub unsafe fn end_stun(obj: usize) {
+    let block = obj + BLOCK;
+    for i in 0..4 {
+        if *((block + 4 + 8 * i) as *const i32) == crate::magic_rows::STUN_ID as i32 {
+            *((block + 8 + 8 * i) as *mut f32) = 0.001;
+        }
+    }
+}
+
 pub fn flattened(obj: usize) -> bool {
     unsafe { kind(obj + BLOCK, FLATTEN_ID).is_some() }
 }
